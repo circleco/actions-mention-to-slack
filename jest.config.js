@@ -1,12 +1,13 @@
 module.exports = {
   automock: false,
   moduleFileExtensions: ["ts", "js"],
+  modulePathIgnorePatterns: ["fixture"],
   transform: {
-    "^.+\\.ts$": "ts-jest"
+    "^.+\\.ts$": [
+      "ts-jest",
+      {
+        tsconfig: "tsconfig.json",
+      },
+    ],
   },
-  globals: {
-    "ts-jest": {
-      tsConfig: "tsconfig.json"
-    }
-  }
 };

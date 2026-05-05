@@ -1,15 +1,37 @@
+import { cloneDeep } from "lodash";
+import { WebhookPayload } from "@actions/github/lib/interfaces";
+
 import {
   convertToSlackUsername,
   execPrReviewRequestedMention,
   execNormalMention,
+  execApproveMention,
   AllInputs,
+  arrayDiff,
 } from "../src/main";
 
+import { prApprovePayload } from "./fixture/real-payload-20211024-pr-approve";
+
 describe("src/main", () => {
-  const dummyContext = {
-    repo: { owner: "owner_name", repo: "repo_name" },
-    sha: "commit_sha",
-  };
+  describe("arrayDiff", () => {
+    it("should return empty array when the same array is given", () => {
+      const a = [1, 2, 3];
+      const b = [1, 2, 3];
+      expect(arrayDiff(a, b)).toEqual([]);
+    });
+
+    it("should return empty array when b is big", () => {
+      const a = [1, 2, 3];
+      const b = [1, 2, 3, 4];
+      expect(arrayDiff(a, b)).toEqual([]);
+    });
+
+    it("should return diff array when a is big", () => {
+      const a = [1, 2, 3, 4];
+      const b = [1, 2, 3];
+      expect(arrayDiff(a, b)).toEqual([4]);
+    });
+  });
 
   describe("convertToSlackUsername", () => {
     const mapping = {
@@ -18,32 +40,18 @@ describe("src/main", () => {
     };
 
     it("should return hits slack member ids", async () => {
-      const mock = {
-        loadNameMappingConfig: jest.fn(async () => mapping),
-      };
-
-      const result = await convertToSlackUsername(
+      const result = convertToSlackUsername(
         ["github_user_1", "github_user_2"],
-        mock,
-        "",
-        "",
-        dummyContext
+        mapping
       );
 
       expect(result).toEqual(["slack_user_1", "slack_user_2"]);
     });
 
     it("should return empty when no listed github_user", async () => {
-      const mock = {
-        loadNameMappingConfig: jest.fn(async () => mapping),
-      };
-
-      const result = await convertToSlackUsername(
+      const result = convertToSlackUsername(
         ["github_user_not_listed"],
-        mock,
-        "",
-        "",
-        dummyContext
+        mapping
       );
 
       expect(result).toEqual([]);
@@ -61,121 +69,139 @@ describe("src/main", () => {
 
     const dummyMapping = {
       github_user_1: "slack_user_1",
-      github_team_1: "slack_user_2",
+      github_team_1: "slack_usergroup_1",
     };
 
     it("should call postToSlack if requested_user is listed in mapping", async () => {
-      const githubMock = {
-        loadNameMappingConfig: jest.fn().mockResolvedValueOnce(dummyMapping),
-      };
-
       const slackMock = {
         postToSlack: jest.fn(),
       };
 
-      const dummyPayload = {
+      const dummyPayload: Partial<WebhookPayload> = {
         requested_reviewer: {
           login: "github_user_1",
         },
         pull_request: {
           title: "pr_title",
           html_url: "pr_url",
+          number: 1,
+        },
+        repository: {
+          full_name: 'abeyuya/github-actions-test',
+          name: 'github-actions-test',
+          owner: {
+            login: 'abeyuya'
+          }
         },
         sender: {
           login: "sender_github_username",
+          type: "sender_type",
         },
       };
 
       await execPrReviewRequestedMention(
-        dummyPayload as any,
+        dummyPayload,
         dummyInputs,
-        githubMock,
-        slackMock,
-        dummyContext
+        dummyMapping,
+        slackMock
       );
 
-      expect(slackMock.postToSlack.mock.calls.length).toEqual(1);
+      expect(slackMock.postToSlack).toHaveBeenCalledTimes(1);
 
       const call = slackMock.postToSlack.mock.calls[0];
       expect(call[0]).toEqual("dummy_url");
       expect(call[1].includes("<@slack_user_1>")).toEqual(true);
       expect(call[1].includes("<pr_url|pr_title>")).toEqual(true);
       expect(call[1].includes("by sender_github_username")).toEqual(true);
+      expect(call[1].includes("on abeyuya/github-actions-test")).toEqual(true);
     });
 
     it("should not call postToSlack if requested_user is not listed in mapping", async () => {
-      const githubMock = {
-        loadNameMappingConfig: jest.fn().mockResolvedValueOnce(dummyMapping),
-      };
-
       const slackMock = {
         postToSlack: jest.fn(),
       };
 
-      const dummyPayload = {
+      const dummyPayload: Partial<WebhookPayload> = {
         requested_reviewer: {
           login: "github_user_not_linsted",
         },
         pull_request: {
           title: "pr_title",
           html_url: "pr_url",
+          number: 1,
+        },
+        repository: {
+          full_name: 'abeyuya/github-actions-test',
+          name: 'github-actions-test',
+          owner: {
+            login: 'abeyuya'
+          }
         },
         sender: {
           login: "sender_github_username",
+          type: "sender_type",
         },
       };
 
       await execPrReviewRequestedMention(
-        dummyPayload as any,
+        dummyPayload,
         dummyInputs,
-        githubMock,
-        slackMock,
-        dummyContext
+        dummyMapping,
+        slackMock
       );
 
-      expect(githubMock.loadNameMappingConfig.mock.calls.length).toEqual(1);
-      expect(slackMock.postToSlack.mock.calls.length).toEqual(0);
+      expect(slackMock.postToSlack).not.toHaveBeenCalled();
     });
 
     it("should call postToSlack if requested_user is team account", async () => {
-      const githubMock = {
-        loadNameMappingConfig: jest.fn().mockResolvedValueOnce(dummyMapping),
-      };
-
       const slackMock = {
         postToSlack: jest.fn(),
       };
 
-      const dummyPayload = {
+      const dummyPayload: Partial<WebhookPayload> = {
         pull_request: {
           title: "pr_title",
           html_url: "pr_url",
+          number: 1,
+        },
+        repository: {
+          full_name: 'abeyuya/github-actions-test',
+          name: 'github-actions-test',
+          owner: {
+            login: 'abeyuya'
+          }
         },
         requested_team: {
           name: "github_team_1",
         },
         sender: {
           login: "sender_github_username",
+          type: "sender_type",
         },
       };
 
       await execPrReviewRequestedMention(
-        dummyPayload as any,
+        dummyPayload,
         dummyInputs,
-        githubMock,
-        slackMock,
-        dummyContext
+        dummyMapping,
+        slackMock
       );
 
-      expect(githubMock.loadNameMappingConfig.mock.calls.length).toEqual(1);
-      expect(slackMock.postToSlack.mock.calls.length).toEqual(1);
+      expect(slackMock.postToSlack).toHaveBeenCalledTimes(1);
+
+      const call = slackMock.postToSlack.mock.calls[0];
+      expect(call[0]).toEqual("dummy_url");
+      expect(call[1].includes("<!subteam^slack_usergroup_1>")).toEqual(true);
+      expect(call[1].includes("<pr_url|pr_title>")).toEqual(true);
+      expect(call[1].includes("by sender_github_username")).toEqual(true);
+      expect(call[1].includes("on abeyuya/github-actions-test")).toEqual(true);
     });
   });
 
   describe("execNormalMention", () => {
     const dummyInputs: AllInputs = {
       repoToken: "",
-      configurationPath: "",
+      configurationPath: "./path/to/yaml",
       slackWebhookUrl: "dummy_url",
       iconUrl: "",
       botName: "",
@@ -186,15 +212,11 @@ describe("src/main", () => {
     };
 
     it("should call postToSlack if requested_user is listed in mapping", async () => {
-      const githubMock = {
-        loadNameMappingConfig: jest.fn(async () => dummyMapping),
-      };
-
       const slackMock = {
         postToSlack: jest.fn(),
       };
 
-      const dummyPayload = {
+      const dummyPayload: Partial<WebhookPayload> = {
         action: "submitted",
         review: {
           body: "@github_user_1 LGTM!",
@@ -202,21 +224,23 @@ describe("src/main", () => {
         },
         pull_request: {
           title: "pr_title",
+          number: 1,
         },
         sender: {
           login: "sender_github_username",
+          type: "sender_type",
         },
       };
 
       await execNormalMention(
-        dummyPayload as any,
+        dummyPayload,
         dummyInputs,
-        githubMock,
+        dummyMapping,
         slackMock,
-        dummyContext
+        []
       );
 
-      expect(slackMock.postToSlack.mock.calls.length).toEqual(1);
+      expect(slackMock.postToSlack).toHaveBeenCalledTimes(1);
 
       const call = slackMock.postToSlack.mock.calls[0];
       expect(call[0]).toEqual("dummy_url");
@@ -227,17 +251,11 @@ describe("src/main", () => {
     });
 
     it("should not call postToSlack if requested_user is not listed in mapping", async () => {
-      const githubMock = {
-        loadNameMappingConfig: jest.fn(async () => ({
-          some_github_user: "some_slack_user_id",
-        })),
-      };
-
       const slackMock = {
         postToSlack: jest.fn(),
       };
 
-      const dummyPayload = {
+      const dummyPayload: Partial<WebhookPayload> = {
         action: "submitted",
         review: {
           body: "@github_user_1 LGTM!",
@@ -245,21 +263,141 @@ describe("src/main", () => {
         },
         pull_request: {
           title: "pr_title",
+          number: 1,
         },
         sender: {
           login: "sender_github_username",
+          type: "sender_type",
         },
       };
 
       await execNormalMention(
-        dummyPayload as any,
+        dummyPayload,
         dummyInputs,
-        githubMock,
+        {
+          some_github_user: "some_slack_user_id",
+        },
         slackMock,
-        dummyContext
+        []
       );
 
-      expect(slackMock.postToSlack.mock.calls.length).toEqual(0);
+      expect(slackMock.postToSlack).not.toHaveBeenCalled();
+    });
+
+    describe("with execApproveMention", () => {
+      describe("no mention in body", () => {
+        it("should not call slack post", async () => {
+          const slackMock = {
+            postToSlack: jest.fn(),
+          };
+
+          await execNormalMention(
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            prApprovePayload as any,
+            dummyInputs,
+            {
+              "abeyuya-bot": "pr_owner_slack_user_id",
+            },
+            slackMock,
+            []
+          );
+
+          expect(slackMock.postToSlack).not.toHaveBeenCalled();
+        });
+      });
+
+      describe("another user mention in body", () => {
+        it("should call slack post", async () => {
+          const slackMock = {
+            postToSlack: jest.fn(),
+          };
+
+          const overwritePayload = cloneDeep(prApprovePayload);
+          overwritePayload.review.body =
+            "this is approve comment. @github_user hello";
+
+          await execNormalMention(
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            overwritePayload as any,
+            dummyInputs,
+            {
+              "abeyuya-bot": "pr_owner_slack_user_id",
+              github_user: "slack_user_id_1",
+            },
+            slackMock,
+            []
+          );
+
+          expect(slackMock.postToSlack).toHaveBeenCalledTimes(1);
+        });
+      });
+
+      describe("pr-owner-user mention in body", () => {
+        it("should not call slack post. (because pr-owner-user already mention by execApproveMention)", async () => {
+          const slackMock = {
+            postToSlack: jest.fn(),
+          };
+
+          const overwritePayload = cloneDeep(prApprovePayload);
+          overwritePayload.review.body =
+            "this is approve comment. @abeyuya-bot hello";
+
+          await execNormalMention(
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            overwritePayload as any,
+            dummyInputs,
+            {
+              "abeyuya-bot": "pr_owner_slack_user_id",
+            },
+            slackMock,
+            ["pr_owner_slack_user_id"]
+          );
+
+          expect(slackMock.postToSlack).not.toHaveBeenCalled();
+        });
+      });
+    });
+  });
+
+  describe("execApproveMention", () => {
+    const dummyInputs: AllInputs = {
+      repoToken: "",
+      configurationPath: "",
+      slackWebhookUrl: "dummy_url",
+      iconUrl: "",
+      botName: "",
+    };
+
+    const dummyMapping = {
+      "abeyuya-bot": "pr_owner_slack_user",
+    };
+
+    describe("real payload test", () => {
+      it("should send slack mention", async () => {
+        const slackMock = {
+          postToSlack: jest.fn(),
+        };
+
+        const result = await execApproveMention(
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          prApprovePayload as any,
+          dummyInputs,
+          dummyMapping,
+          slackMock
+        );
+
+        expect(slackMock.postToSlack).toHaveBeenCalledTimes(1);
+        expect(result).toEqual("pr_owner_slack_user");
+
+        const call = slackMock.postToSlack.mock.calls[0];
+        expect(call[0]).toEqual("dummy_url");
+        expect(call[1]).toMatch("<@pr_owner_slack_user>");
+        expect(call[1]).toMatch(
+          "<https://github.com/abeyuya/github-actions-test/pull/11#pullrequestreview-787479727|Update mention-to-slack.yml>"
+        );
+        expect(call[1]).toMatch("by abeyuya");
+        expect(call[1]).toMatch("> approve comment");
+      });
     });
   });
 });

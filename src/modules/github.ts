@@ -1,6 +1,4 @@
-import { getOctokit } from "@actions/github";
 import { WebhookPayload } from "@actions/github/lib/interfaces";
-import { safeLoad } from "js-yaml";
 
 const uniq = <T>(arr: T[]): T[] => [...new Set(arr)];
 
@@ -29,8 +27,16 @@ const buildError = (payload: unknown): Error => {
   );
 };
 
+export const needToSendApproveMention = (payload: WebhookPayload): boolean => {
+  if (payload.review?.state === "approved") {
+    return true;
+  }
+
+  return false;
+};
+
 export const pickupInfoFromGithubPayload = (
-  payload: WebhookPayload
+  payload: Partial<WebhookPayload>
 ): {
   body: string | null;
   title: string;
@@ -109,38 +115,4 @@ export const pickupInfoFromGithubPayload = (
   }
 
   throw buildError(payload);
-};
-
-type MappingFile = {
-  [githugUsername: string]: string | undefined;
-};
-
-export const GithubRepositoryImpl = {
-  loadNameMappingConfig: async (
-    repoToken: string,
-    owner: string,
-    repo: string,
-    configurationPath: string,
-    sha: string
-  ): Promise<MappingFile> => {
-    const githubClient = getOctokit(repoToken);
-    const response = await githubClient.repos.getContent({
-      owner,
-      repo,
-      path: configurationPath,
-      ref: sha,
-    });
-
-    const configurationContent = Buffer.from(
-      response.data.content,
-      "base64"
-    ).toString();
-    const configObject = safeLoad(configurationContent);
-
-    if (configObject === undefined) {
-      throw new Error(`failed to load yaml\n${configurationContent}`);
-    }
-
-    return configObject as MappingFile;
-  },
 };
